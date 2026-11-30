@@ -1116,20 +1116,31 @@ async function confirmarCompra() {
   const total = comprados.reduce((s, i) => s + i.subtotal, 0);
   const mercado = document.getElementById('c-mercado').value || 'Supermercado';
   const local = document.getElementById('c-local').value || 'mercado';
-  const dataCompra = new Date().toISOString().split('T')[0];
+  const dataCompra = hojeLocal();
   const sessao = await dbPost('sessoes_compra', { mercado, data: dataCompra, total, local_tipo: local });
 
   if (sessao) {
     const paraLotes = [];
+    const gravados = []; // ids dos itens já gravados (para desfazer se algum falhar)
+    let falhou = false;
     for (const item of comprados) {
       const p = prep.find(x => x.cartId === item.id);
       const resp = respostasCompra[item.id] || {};
       let prod = p.produtoId ? produtos.lista().find(x => x.id === p.produtoId) : await produtos.garantir(item.nome);
       if (prod && Nomes.normalizar(item.nome) !== prod.chave) await produtos.adicionarApelido(prod.id, item.nome);
       if (prod && typeof resp.essencial === 'boolean' && prod.essencial !== resp.essencial) await produtos.marcar(prod.id, { essencial: resp.essencial });
-      await dbPost('itens_compra', { sessao_id: sessao.id, nome: item.nome, marca: item.marca || '', tamanho: item.tamanho || '', unidade: item.unidade || '', preco: item.preco, qtd: item.qtd, subtotal: item.subtotal,
+      const salvoItem = await dbPost('itens_compra', { sessao_id: sessao.id, nome: item.nome, marca: item.marca || '', tamanho: item.tamanho || '', unidade: item.unidade || '', preco: item.preco, qtd: item.qtd, subtotal: item.subtotal,
         produto_id: prod ? prod.id : null, classe: p.classe, preco_kg: item.precoKg || null, peso_g: item.pesoG || null });
+      if (!salvoItem) { falhou = true; break; }
+      gravados.push(salvoItem.id);
       if (prod) paraLotes.push({ produtoId: prod.id, preco: item.subtotal, qtd: item.qtd });
+    }
+    if (falhou) { // desfaz o que entrou e mantém o carrinho: nada é perdido
+      for (const id of gravados) await dbDel('itens_compra', id);
+      await dbDel('sessoes_compra', sessao.id);
+      alert('❌ Não consegui salvar a compra (conexão?). Seu carrinho continua aqui. Tente de novo.');
+      btn.disabled = false; btn.innerHTML = '<i class="ti ti-device-floppy"></i>Salvar';
+      return;
     }
     await TelaProdutos.registrarLotes(paraLotes, dataCompra, local);
 
@@ -1585,7 +1596,8 @@ async function salvarCupom() {
   const sb=document.getElementById('cup-save'); sb.disabled=true;
   const sessao=await dbPost('sessoes_compra',{mercado,data,total,local_tipo:local});
   if(!sessao){alert('Erro ao salvar. Verifique o Supabase.');sb.disabled=false;return;}
-  const paraLotes=[];
+  const paraLotes=[], gravados=[];
+  let falhouCupom=false;
   for(const item of cupomItems){
     const p=prep.find(x=>x.cartId===item.id);
     const resp=respostasCupom[item.id]||{};
@@ -1593,8 +1605,17 @@ async function salvarCupom() {
     if(prod&&Nomes.normalizar(item.nome)!==prod.chave)await produtos.adicionarApelido(prod.id,item.nome);
     if(prod&&typeof resp.essencial==='boolean'&&prod.essencial!==resp.essencial)await produtos.marcar(prod.id,{essencial:resp.essencial});
     const subtotal=round2(item.preco*(item.qtd||1));
-    await dbPost('itens_compra',{sessao_id:sessao.id,nome:item.nome,preco:item.preco,qtd:item.qtd||1,subtotal,produto_id:prod?prod.id:null,classe:p.classe});
+    const salvoItem=await dbPost('itens_compra',{sessao_id:sessao.id,nome:item.nome,preco:item.preco,qtd:item.qtd||1,subtotal,produto_id:prod?prod.id:null,classe:p.classe});
+    if(!salvoItem){falhouCupom=true;break;}
+    gravados.push(salvoItem.id);
     if(prod)paraLotes.push({produtoId:prod.id,preco:subtotal,qtd:item.qtd||1});
+  }
+  if(falhouCupom){ // desfaz o que entrou; o cupom lido continua na tela para tentar de novo
+    for(const id of gravados)await dbDel('itens_compra',id);
+    await dbDel('sessoes_compra',sessao.id);
+    alert('Não consegui salvar a compra (conexão?). O cupom continua na tela. Tente de novo.');
+    sb.disabled=false;
+    return;
   }
   await TelaProdutos.registrarLotes(paraLotes,data,local);
   atualizarDatalist();
@@ -1732,35 +1753,30 @@ function renderEdicao() {
     <button class="btn btn-s btn-sm btn-bl" style="margin-top:10px;color:#ff3b30" onclick="edApagar()"><i class="ti ti-trash"></i>Apagar compra</button>`;
 }
 
+let edSalvando=false;
 async function edSalvar() {
   const c=edCompra; if(!c)return;
   if(!/^\d{4}-\d{2}-\d{2}$/.test(c.data)){alert('Data inválida.');return;}
   const d=Gastos.diffItens(c.orig,c.itens);
   if(!d.adicionar.length&&!c.itens.some(i=>i.id)){alert('A compra ficou sem itens. Use Apagar compra.');return;}
-  const dataMudou=c.data!==c.dataAntiga;
+  if(edSalvando)return; edSalvando=true;
+  let falhas=0;
   const novosCampos=a=>{ const o=c.orig.find(x=>String(x.id)===String(a.id)); return o&&o.peso?{...a.campos,preco_kg:null,peso_g:null}:a.campos; };
-  for(const a of d.alterar){
-    await dbPatch('itens_compra',a.id,novosCampos(a));
-    if(a.antes.produto_id)await TelaProdutos.ajustarLote(a.antes.produto_id,c.dataAntiga,a.antes.subtotal,{data:c.data,preco:a.campos.subtotal,qtd:a.campos.qtd});
+  // lotes: UM por produto, ajustado pela soma das linhas dele (antes de mexer nos itens)
+  for(const pl of Gastos.planoLotes(c.orig,c.itens,c.dataAntiga,c.data)){
+    if(pl.acao==='remover')await TelaProdutos.removerLote(pl.produtoId,c.dataAntiga,pl.precoAntigo);
+    else await TelaProdutos.ajustarLote(pl.produtoId,c.dataAntiga,pl.precoAntigo,pl.novo);
   }
-  for(const id of d.remover){
-    const o=c.orig.find(x=>String(x.id)===String(id));
-    await dbDel('itens_compra',id);
-    if(o&&o.produto_id)await TelaProdutos.removerLote(o.produto_id,c.dataAntiga,o.subtotal);
-  }
-  if(dataMudou){ // itens que não mudaram de preço mas mudaram de dia: o lote acompanha
-    for(const o of c.orig){
-      if(!o.produto_id||d.remover.includes(o.id)||d.alterar.some(a=>String(a.id)===String(o.id)))continue;
-      await TelaProdutos.ajustarLote(o.produto_id,c.dataAntiga,o.subtotal,{data:c.data,preco:o.subtotal,qtd:o.qtd});
-    }
-  }
+  for(const a of d.alterar){ if(!await dbPatch('itens_compra',a.id,novosCampos(a)))falhas++; }
+  for(const id of d.remover)await dbDel('itens_compra',id);
   for(const n of d.adicionar){
     const prod=await produtos.garantir(n.nome);
-    await dbPost('itens_compra',{sessao_id:c.id,nome:n.nome,preco:n.preco,qtd:n.qtd,subtotal:n.subtotal,produto_id:prod?prod.id:null});
+    if(!await dbPost('itens_compra',{sessao_id:c.id,nome:n.nome,preco:n.preco,qtd:n.qtd,subtotal:n.subtotal,produto_id:prod?prod.id:null})){falhas++;continue;}
     if(prod)await TelaProdutos.registrarLotes([{produtoId:prod.id,preco:n.subtotal,qtd:n.qtd}],c.data,c.local_tipo);
   }
   const ok=await dbPatch('sessoes_compra',c.id,{mercado:c.mercado.trim()||'Supermercado',data:c.data,local_tipo:c.local_tipo,total:d.total});
-  if(!ok){alert('Não consegui salvar o cabeçalho da compra. Tente de novo.');return;}
+  edSalvando=false;
+  if(!ok||falhas){alert('Algumas alterações não foram salvas (conexão?). Vou mostrar a compra como está no banco; confira e edite de novo se precisar.');}
   atualizarDatalist();
   edCompra=null;
   await verCompra(c.id);
@@ -1769,10 +1785,8 @@ async function edSalvar() {
 async function edApagar() {
   const c=edCompra; if(!c)return;
   if(!confirm('Apagar esta compra e todos os itens dela? Não tem volta.'))return;
-  for(const o of c.orig){
-    if(o.produto_id)await TelaProdutos.removerLote(o.produto_id,c.dataAntiga,o.subtotal);
-    await dbDel('itens_compra',o.id);
-  }
+  for(const pl of Gastos.planoLotes(c.orig,[],c.dataAntiga,c.dataAntiga))await TelaProdutos.removerLote(pl.produtoId,c.dataAntiga,pl.precoAntigo);
+  for(const o of c.orig)await dbDel('itens_compra',o.id);
   await dbDel('sessoes_compra',c.id);
   edCompra=null; histCache=null;
   renderHistorico();

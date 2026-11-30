@@ -61,6 +61,9 @@ function createTelaProdutos({ db, produtos, doc, hoje, avisar, storage }) {
     if (!l) return false;
     await db.dbDel('lotes', l.id);
     lotes = lotes.filter(x => x !== l);
+    // se esta compra tinha fechado o lote anterior (fim = início deste), o anterior volta a ficar em uso
+    const ant = lotes.find(x => x.produto_id === produtoId && x.fim && String(x.fim).slice(0, 10) === String(l.inicio).slice(0, 10) && String(x.inicio) <= String(l.inicio));
+    if (ant && !_Lt.abertoDe(lotes, produtoId)) { await db.dbPatch('lotes', ant.id, { fim: null }); ant.fim = null; }
     return true;
   }
 

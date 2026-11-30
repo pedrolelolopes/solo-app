@@ -193,5 +193,33 @@ function interpretarEtiqueta(p) {
   return { nome: limpo(o.nome), marca: limpo(o.marca), tamanho: limpo(o.tamanho), unidade, preco, porKg, pesoG, precoTotal };
 }
 
-const _gastosApi = { interpretarEtiqueta, diffItens, numeroCupom, normalizarCupom, aplicarDescontos, valorPorPeso, lerPesoG, classificarItem, resumoCompra, gastosPorProduto, prepararItensCompra, compararCupom };
+// Lotes de uma compra editada. O lote é UM por produto (registrarLotes soma as linhas do mesmo produto),
+// então a edição compara a SOMA do produto antes e depois. editados: itens com id (existentes); novos entram à parte.
+function planoLotes(originais, editados, dataAntiga, dataNova) {
+  const soma = itens => {
+    const m = new Map();
+    for (const i of itens) {
+      if (!i.produto_id) continue;
+      const sub = i.subtotal !== undefined && i.subtotal !== null ? Number(i.subtotal) : (Number(i.preco) || 0) * (Number(i.qtd) || 1);
+      const a = m.get(i.produto_id) || { preco: 0, qtd: 0 };
+      a.preco = r2Gastos(a.preco + sub); a.qtd += Number(i.qtd) || 1;
+      m.set(i.produto_id, a);
+    }
+    return m;
+  };
+  const antes = soma(originais || []);
+  const prodDe = new Map((originais || []).map(o => [String(o.id), o.produto_id]));
+  const mantidos = (editados || []).filter(e => e.id && prodDe.get(String(e.id))).map(e => ({
+    produto_id: prodDe.get(String(e.id)), qtd: e.qtd, subtotal: r2Gastos((Number(e.preco) || 0) * (Number(e.qtd) || 1)) }));
+  const depois = soma(mantidos);
+  const plano = [];
+  for (const [produtoId, a] of antes) {
+    const d = depois.get(produtoId);
+    if (!d) plano.push({ produtoId, acao: 'remover', precoAntigo: a.preco });
+    else if (d.preco !== a.preco || d.qtd !== a.qtd || dataNova !== dataAntiga) plano.push({ produtoId, acao: 'ajustar', precoAntigo: a.preco, novo: { data: dataNova, preco: d.preco, qtd: d.qtd } });
+  }
+  return plano;
+}
+
+const _gastosApi = { planoLotes, interpretarEtiqueta, diffItens, numeroCupom, normalizarCupom, aplicarDescontos, valorPorPeso, lerPesoG, classificarItem, resumoCompra, gastosPorProduto, prepararItensCompra, compararCupom };
 if (typeof module !== 'undefined') module.exports = _gastosApi; else window.Gastos = _gastosApi;

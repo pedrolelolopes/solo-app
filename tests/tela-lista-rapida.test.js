@@ -338,3 +338,23 @@ test('tocar em Adicionar à lista com o microfone ligado também desliga o micro
   assert.strictEqual(parou, 1);
   assert.deepStrictEqual(linhas(calls).map(l => l.nome), ['Chá de cidreira']);
 });
+
+test('Adicionar com falha de gravação mantém o item na prévia e não diz "já estavam na lista"', async () => {
+  const calls = { post: [] };
+  let n = 0;
+  const db = {
+    dbGet: async () => [],
+    dbPost: async (t, d) => { calls.post.push([t, d]); if (t === 'lista_hoje') return null; return { id: 'p' + (++n), apelidos: [], ...d }; },
+    dbPatch: async () => null, dbDel: async () => {},
+  };
+  const produtos = createProdutos({ db });
+  const doc = mkDoc();
+  const t = createTelaListaRapida({ db, produtos, doc, getHoje: () => [], aoAdicionar: () => {} });
+  await produtos.carregar();
+  t.adicionarTexto('sabonete');
+  const feitos = await t.adicionar();
+  assert.strictEqual(feitos, 0);
+  assert.match(previaTxt(doc), /sabonete/);
+  assert.match(doc.els['nr-aviso'].textContent, /não consegui salvar/i);
+  assert.ok(!/já estão na lista/.test(doc.els['nr-aviso'].textContent));
+});
