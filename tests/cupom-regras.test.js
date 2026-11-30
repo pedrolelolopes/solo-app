@@ -104,3 +104,29 @@ test('diffItens: item tirado vai para remover e item novo para adicionar', () =>
   assert.deepStrictEqual(r.adicionar, [{ nome: 'Água', preco: 2.5, qtd: 2, subtotal: 5 }]);
   assert.strictEqual(r.total, 145.2);
 });
+
+const { planoLotes } = require('../js/gastos.js');
+const compra = [
+  { id: 'a', nome: 'Leite', preco: 5, qtd: 1, subtotal: 5, produto_id: 'p1' },
+  { id: 'b', nome: 'Leite', preco: 6, qtd: 1, subtotal: 6, produto_id: 'p1' },
+  { id: 'c', nome: 'Sal', preco: 3, qtd: 1, subtotal: 3, produto_id: 'p2' },
+];
+test('planoLotes: mesmo produto em 2 linhas é um lote só (soma 11); editar um item ajusta pela soma', () => {
+  const edit = [{ ...compra[0], preco: 7, subtotal: 7 }, compra[1], compra[2]];
+  const r = planoLotes(compra, edit, '2026-01-01', '2026-01-01');
+  assert.deepStrictEqual(r, [{ produtoId: 'p1', acao: 'ajustar', precoAntigo: 11, novo: { data: '2026-01-01', preco: 13, qtd: 2 } }]);
+});
+test('planoLotes: tirar uma das duas linhas ajusta para a soma que sobra', () => {
+  const r = planoLotes(compra, [compra[0], compra[2]], '2026-01-01', '2026-01-01');
+  assert.deepStrictEqual(r, [{ produtoId: 'p1', acao: 'ajustar', precoAntigo: 11, novo: { data: '2026-01-01', preco: 5, qtd: 1 } }]);
+});
+test('planoLotes: tirar todas as linhas do produto remove o lote; mudar a data move todos', () => {
+  const r = planoLotes(compra, [compra[2]], '2026-01-01', '2026-01-01');
+  assert.deepStrictEqual(r, [{ produtoId: 'p1', acao: 'remover', precoAntigo: 11 }]);
+  const r2 = planoLotes(compra, compra, '2026-01-01', '2026-01-05');
+  assert.deepStrictEqual(r2.map(x => [x.produtoId, x.acao, x.novo.data]), [['p1', 'ajustar', '2026-01-05'], ['p2', 'ajustar', '2026-01-05']]);
+});
+test('planoLotes: apagar a compra inteira remove os lotes pela soma', () => {
+  const r = planoLotes(compra, [], '2026-01-01', '2026-01-01');
+  assert.deepStrictEqual(r.map(x => [x.produtoId, x.acao, x.precoAntigo]), [['p1', 'remover', 11], ['p2', 'remover', 3]]);
+});

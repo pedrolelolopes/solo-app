@@ -106,3 +106,17 @@ test('removerLote apaga o lote da compra apagada', async () => {
   assert.strictEqual(await t.removerLote('p1', '2026-01-01', 140.2), true);
   assert.strictEqual(t.temAberto('p1'), false);
 });
+
+test('removerLote reabre o lote anterior que a compra apagada tinha fechado', async () => {
+  const lotes = [L({ id: 'A', inicio: '2026-01-01', fim: '2026-01-10', comprado_em: '2026-01-01' }), L({ id: 'B', inicio: '2026-01-10', fim: null, comprado_em: '2026-01-10', preco_total: 24 })];
+  const { t, calls, produtos } = mk({ prods: [P()], lotes }); await produtos.carregar(); await t.carregar();
+  assert.strictEqual(await t.removerLote('p1', '2026-01-10', 24), true);
+  assert.deepStrictEqual(calls.patch.find(c => c[0] === 'lotes'), ['lotes', 'A', { fim: null }]);
+  assert.strictEqual(t.temAberto('p1'), true);
+});
+test('removerLote não reabre lote que foi fechado por outro motivo (Acabou em outra data)', async () => {
+  const lotes = [L({ id: 'A', inicio: '2026-01-01', fim: '2026-01-05', comprado_em: '2026-01-01' }), L({ id: 'B', inicio: '2026-01-10', fim: null, comprado_em: '2026-01-10', preco_total: 24 })];
+  const { t, calls, produtos } = mk({ prods: [P()], lotes }); await produtos.carregar(); await t.carregar();
+  await t.removerLote('p1', '2026-01-10', 24);
+  assert.strictEqual(calls.patch.length, 0);
+});

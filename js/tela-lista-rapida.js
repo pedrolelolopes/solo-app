@@ -212,19 +212,21 @@ function createTelaListaRapida({ db, produtos, doc, aoAdicionar, voz, getHoje, p
     if (!previa.length) { aviso('Não achei itens. Escreva ou fale de novo.'); return 0; }
     const pend = (getHoje ? getHoje() : []).filter(h => !h.done).slice();
     const criados = [];
+    const falhas = []; // itens que NÃO foram gravados: ficam na prévia para tentar de novo
     let repetidos = 0;
     for (const it of previa) {
       const prod = await produtos.garantir(it.nome);
-      if (!prod) continue;
+      if (!prod) { falhas.push(it); continue; }
       if (pend.some(h => h.produto_id === prod.id || canon(h.nome) === canon(prod.nome))) { repetidos++; continue; }
       const linha = await db.dbPost('lista_hoje', { nome: prod.nome, detalhe: it.detalhe || '', done: false, produto_id: prod.id, origem: 'anotada' });
-      if (!linha) continue;
+      if (!linha) { falhas.push(it); continue; }
       criados.push(linha); pend.push(linha);
     }
-    previa = []; negados = new Set(); refinaProximo = false;
+    previa = falhas; negados = new Set(); refinaProximo = false;
     desenhar();
     if (criados.length && aoAdicionar) aoAdicionar(criados);
-    if (criados.length) aviso(`${criados.length} item(ns) na lista.` + (repetidos ? ` ${repetidos} já estava(m).` : ''));
+    if (falhas.length) aviso(`Não consegui salvar ${falhas.length} item(ns). Eles continuam aqui: toque em Adicionar à lista de novo.` + (criados.length ? ` ${criados.length} entraram na lista.` : ''));
+    else if (criados.length) aviso(`${criados.length} item(ns) na lista.` + (repetidos ? ` ${repetidos} já estava(m).` : ''));
     else aviso('Nada novo: esses itens já estão na lista.');
     return criados.length;
   }

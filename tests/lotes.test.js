@@ -71,3 +71,10 @@ test('comparar devolve custo por dia por lote, mais recente primeiro', () => {
   assert.deepStrictEqual(r.map(x => x.custoDia), [2, 1]);
   assert.strictEqual(r[0].dias, 10);
 });
+
+test('compra e acabou no mesmo dia conta 1 dia (nunca 0) e não sugere já na compra seguinte', () => {
+  const ls = [lote('a', '2026-01-01', '2026-01-01'), lote('b', '2026-01-02', '2026-01-02'), lote('c', '2026-01-03', null)];
+  const r = L.duracaoMedia(ls, {});
+  assert.strictEqual(r.dias, 1);
+  assert.strictEqual(L.sugeridosParaLista('2026-01-03', [prod('sem_pressa', null)], ls, new Set()).length, 0);
+});

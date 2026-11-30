@@ -13,7 +13,7 @@ function custoPorDia(lote, hoje) {
 
 function duracaoPorUnidade(lote) {
   if (lote.fim === undefined || lote.fim === null) return NaN;
-  return diasEntre(lote.inicio, lote.fim) / (Number(lote.qtd) || 1);
+  return Math.max(1, diasEntre(lote.inicio, lote.fim)) / (Number(lote.qtd) || 1); // compra e acabou no mesmo dia = 1 dia
 }
 
 // Dias por unidade: média dos 3 últimos lotes fechados (com 2 ou mais); senão a estimativa do Pedro.
